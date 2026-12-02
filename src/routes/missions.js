@@ -3,6 +3,7 @@ const multer = require('multer');
 const fs = require('fs');
 const path = require('path');
 const { randomUUID } = require('crypto');
+const { pipeline } = require('stream/promises');
 const { authenticate, authorizeRoles } = require('../middleware/auth');
 const missionService = require('../services/missionService');
 const { addPhotos, listPhotosByMission, getPhotoById, deletePhoto } = require('../services/photoService');
@@ -25,6 +26,7 @@ const { ROLES, MISSION_STATUSES, PHOTO_PHASES, PHOTO_LABELS } = require('../cons
 const { UPLOAD_DIR } = require('../config');
 const { createMissionReport } = require('../services/reportService');
 const { createMissionPhotoReport } = require('../services/photoReportService');
+const { createMissionPhotosZip } = require('../services/photoArchiveService');
 const { createMissionHonorairesReport } = require('../services/honorairesReportService');
 const {
   createMissionPreliminaryContradictoireReport,
@@ -216,6 +218,28 @@ router.get('/export', async (req, res) => {
   } catch (error) {
     console.error('Erreur export missions Excel', error);
     res.status(500).json({ message: "Impossible de generer l'export des missions" });
+  }
+});
+
+router.get('/:id/photos-archive', loadMissionForUser, async (req, res) => {
+  try {
+    const phase = req.query.phase === undefined ? null : req.query.phase;
+    const photos = await listPhotosByMission(req.mission.id);
+    const archive = await createMissionPhotosZip(req.mission, photos, phase);
+    res.setHeader('Content-Type', 'application/zip');
+    res.setHeader('Content-Disposition', `attachment; filename="photos-mission-${req.mission.id}-${phase || 'toutes'}.zip"`);
+    const download = pipeline(archive, res);
+    archive.finalize().catch((error) => archive.destroy(error));
+    await download;
+  } catch (error) {
+    if (res.headersSent || res.destroyed) {
+      res.destroy();
+      return;
+    }
+    console.error('Erreur ZIP photos', error);
+    res.status(error.statusCode || 500).json({
+      message: error.statusCode ? error.message : 'Impossible de generer le ZIP des photos',
+    });
   }
 });
 

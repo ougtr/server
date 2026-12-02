@@ -1,5 +1,5 @@
 node_modules/
-uploads/
+/uploads/
 photo-watermarks/
 data/*.db
 .env

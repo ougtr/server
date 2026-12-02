@@ -1,10 +1,17 @@
 const express = require('express');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
-const { getUserByLogin } = require('../services/userService');
+const { getUserByLogin, getUserById } = require('../services/userService');
 const { JWT_SECRET } = require('../config');
+const { authenticate } = require('../middleware/auth');
 
 const router = express.Router();
+
+const createSession = (user) => {
+  const payload = { id: user.id, login: user.login, role: user.role };
+  const token = jwt.sign(payload, JWT_SECRET, { expiresIn: '12h' });
+  return { token, user: payload };
+};
 
 router.post('/login', async (req, res) => {
   const { login, password } = req.body;
@@ -23,12 +30,19 @@ router.post('/login', async (req, res) => {
       return res.status(401).json({ message: 'Identifiants invalides' });
     }
 
-    const payload = { id: user.id, login: user.login, role: user.role };
-    const token = jwt.sign(payload, JWT_SECRET, { expiresIn: '8h' });
-
-    res.json({ token, user: payload });
+    res.json(createSession(user));
   } catch (error) {
     res.status(500).json({ message: 'Erreur lors de la connexion' });
+  }
+});
+
+router.post('/refresh', authenticate, async (req, res) => {
+  try {
+    const user = await getUserById(req.user.id);
+    if (!user) return res.status(401).json({ message: 'Utilisateur introuvable' });
+    res.json(createSession(user));
+  } catch (error) {
+    res.status(500).json({ message: 'Renouvellement de session impossible' });
   }
 });
 
