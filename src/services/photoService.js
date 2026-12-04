@@ -1,4 +1,14 @@
 const { run, get, all } = require('../db');
+const { PHOTO_LABELS } = require('../constants');
+
+const normalizePhotoLabel = (value) => {
+  if (value === undefined || value === null || value === '') return null;
+  if (typeof value !== 'string') throw new Error('Libelle de photo invalide');
+  const label = value.trim();
+  if (!label) return null;
+  if (!PHOTO_LABELS.includes(label)) throw new Error('Libelle de photo inconnu');
+  return label;
+};
 
 const addPhotos = async ({ missionId, files, phase, label, uploadedBy, uploadedAt = new Date().toISOString() }) => {
   const saved = [];
@@ -44,9 +54,18 @@ const getPhotoById = (id) =>
 
 const deletePhoto = (id) => run('DELETE FROM mission_photos WHERE id = ?', [id]);
 
+const updatePhotoLabel = async (id, missionId, label) => {
+  await run('UPDATE mission_photos SET label = ? WHERE id = ? AND mission_id = ?', [
+    normalizePhotoLabel(label), id, missionId,
+  ]);
+  return getPhotoById(id);
+};
+
 module.exports = {
   addPhotos,
   listPhotosByMission,
   getPhotoById,
   deletePhoto,
+  updatePhotoLabel,
+  normalizePhotoLabel,
 };

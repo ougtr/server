@@ -6,7 +6,7 @@ const { randomUUID } = require('crypto');
 const { pipeline } = require('stream/promises');
 const { authenticate, authorizeRoles } = require('../middleware/auth');
 const missionService = require('../services/missionService');
-const { addPhotos, listPhotosByMission, getPhotoById, deletePhoto } = require('../services/photoService');
+const { addPhotos, listPhotosByMission, getPhotoById, deletePhoto, updatePhotoLabel, normalizePhotoLabel } = require('../services/photoService');
 const {
   addDocuments,
   listDocumentsByMission,
@@ -77,6 +77,17 @@ const cleanupUploadedFiles = (files = []) => {
         console.error('Impossible de supprimer un fichier temporaire', error);
       }
     }
+  });
+};
+
+const photoUpload = upload.array('photos', 40);
+const receiveMissionPhotos = (req, res, next) => {
+  if (!canEditMission(req)) return res.status(403).json({ message: 'Acces refuse' });
+  photoUpload(req, res, (error) => {
+    if (!error) return next();
+    cleanupUploadedFiles(req.files);
+    res.status(400).json({ message: error.code === 'LIMIT_UNEXPECTED_FILE' || error.code === 'LIMIT_FILE_COUNT'
+      ? 'Vous pouvez envoyer au maximum 40 photos a la fois.' : 'Envoi des photos invalide' });
   });
 };
 
@@ -519,23 +530,19 @@ router.delete('/:id/documents/:documentId', loadMissionForUser, async (req, res)
 router.post(
   '/:id/photos',
   loadMissionForUser,
-  upload.array('photos', 10),
+  receiveMissionPhotos,
   async (req, res) => {
     if (!req.files || !req.files.length) {
       return res.status(400).json({ message: 'Aucun fichier recu' });
     }
 
     const phase = PHOTO_PHASES.includes(req.body.phase) ? req.body.phase : 'avant';
-    const label = (req.body.label || '').trim();
-
-    if (!label) {
+    let label;
+    try {
+      label = normalizePhotoLabel(req.body.label);
+    } catch (error) {
       cleanupUploadedFiles(req.files);
-      return res.status(400).json({ message: 'Libelle de photo requis' });
-    }
-
-    if (!PHOTO_LABELS.includes(label)) {
-      cleanupUploadedFiles(req.files);
-      return res.status(400).json({ message: 'Libelle de photo inconnu' });
+      return res.status(400).json({ message: error.message });
     }
 
     let files = [];
@@ -582,6 +589,29 @@ router.post(
     }
   }
 );
+
+router.patch('/:id/photos/:photoId', loadMissionForUser, async (req, res) => {
+  if (!canEditMission(req)) return res.status(403).json({ message: 'Acces refuse' });
+  try {
+    const photo = await getPhotoById(req.params.photoId);
+    if (!photo || photo.missionId !== Number(req.params.id)) {
+      return res.status(404).json({ message: 'Photo introuvable' });
+    }
+    if (!Object.prototype.hasOwnProperty.call(req.body || {}, 'label')) {
+      return res.status(400).json({ message: 'Champ libelle requis, une valeur vide est autorisee' });
+    }
+    let label;
+    try {
+      label = normalizePhotoLabel(req.body.label);
+    } catch (error) {
+      return res.status(400).json({ message: error.message });
+    }
+    const updated = await updatePhotoLabel(photo.id, photo.missionId, label);
+    res.json({ ...updated, url: `/uploads/${updated.fichier}` });
+  } catch (error) {
+    res.status(500).json({ message: 'Modification du libelle impossible' });
+  }
+});
 
 router.delete('/:id/photos/:photoId', loadMissionForUser, async (req, res) => {
   try {
